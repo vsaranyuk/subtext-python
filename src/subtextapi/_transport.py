@@ -187,6 +187,12 @@ def _read_response_with_deadline(
         if not chunk:
             break
         chunks.append(chunk)
+    # Python 3.10's HTTPResponse.read1() does not finalize internal close state at EOF;
+    # a trailing read() after empty read1() performs no I/O and returns the conn to IDLE.
+    if not resp.isclosed():
+        tail = resp.read()
+        if tail:
+            chunks.append(tail)
     return b"".join(chunks)
 
 
@@ -449,7 +455,7 @@ class KeepAliveTransport:
 
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
             conn_hdr = resp_headers.get("connection", "").lower()
-            if resp.will_close or "close" in conn_hdr or conn.sock is None:
+            if resp.will_close or not resp.isclosed() or "close" in conn_hdr or conn.sock is None:
                 _safe_close(conn)
             else:
                 self._checkin(key, conn)
