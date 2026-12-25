@@ -39,14 +39,14 @@ def _opt_str(value: Any) -> str | None:
     return str(value) if value is not None else None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Segment:
     start: float
     duration: float
     text: str
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Transcript:
     video_id: str
     url: str
@@ -96,7 +96,7 @@ class Transcript:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Track:
     code: str
     name: str
@@ -113,13 +113,13 @@ class Track:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class TranslationLanguage:
     code: str
     name: str
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Languages:
     video_id: str
     title: str
@@ -147,7 +147,7 @@ class Languages:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CommentItem:
     comment_id: str
     parent_id: str | None
@@ -190,7 +190,7 @@ class CommentItem:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CommentThread(CommentItem):
     replies: list[CommentItem] = field(default_factory=list)
     has_more_replies: bool = False
@@ -224,7 +224,7 @@ class CommentThread(CommentItem):
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CommentsPage:
     video_id: str
     url: str
@@ -264,7 +264,7 @@ class CommentsPage:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Account:
     credits_remaining: int
     plan: str
@@ -286,7 +286,7 @@ class Account:
 # Discovery & video metadata models ------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Chapter:
     title: str
     start: int
@@ -301,7 +301,7 @@ class Chapter:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class VideoMetadata:
     video_id: str
     url: str
@@ -348,7 +348,7 @@ class VideoMetadata:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class PlaylistItem:
     video_id: str
     url: str
@@ -375,7 +375,7 @@ class PlaylistItem:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class PlaylistPage:
     playlist_id: str
     title: str
@@ -402,7 +402,7 @@ class PlaylistPage:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ChannelVideoItem:
     video_id: str
     url: str
@@ -429,7 +429,7 @@ class ChannelVideoItem:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ChannelVideosPage:
     channel_id: str
     channel_title: str
@@ -456,7 +456,7 @@ class ChannelVideosPage:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ChannelResolution:
     channel_id: str
     handle: str
@@ -477,7 +477,7 @@ class ChannelResolution:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class RssVideoItem:
     video_id: str
     url: str
@@ -504,7 +504,7 @@ class RssVideoItem:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class ChannelLatest:
     channel_id: str
     channel_title: str
@@ -525,7 +525,7 @@ class ChannelLatest:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class SearchVideoItem:
     video_id: str
     url: str
@@ -555,7 +555,7 @@ class SearchVideoItem:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class SearchChannelItem:
     channel_id: str
     channel_url: str
@@ -579,7 +579,7 @@ class SearchChannelItem:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class SearchPlaylistItem:
     playlist_id: str
     playlist_url: str
@@ -613,7 +613,7 @@ def _parse_search_item(data: dict[str, Any], default_kind: str) -> SearchItem:
     return SearchVideoItem.from_dict(data)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class SearchPage:
     query: str
     type: str
@@ -639,7 +639,7 @@ class SearchPage:
 # Async batch transcript job models ------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class BatchJobCreated:
     job_id: str
     status: str
@@ -662,7 +662,7 @@ class BatchJobCreated:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class BatchItem:
     index: int
     video_id: str
@@ -699,7 +699,7 @@ class BatchItem:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class BatchJob:
     job_id: str
     kind: str
