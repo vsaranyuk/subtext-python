@@ -537,13 +537,18 @@ def test_wait_for_job_caps_per_call_timeout_and_retry_sleeps_to_deadline():
     assert now == 103.0  # did NOT sleep 30s past the 5s deadline
 
 
-def test_wait_for_job_timeout_across_polls_uses_clock():
+@pytest.mark.parametrize("is_async", [False, True])
+def test_wait_for_job_timeout_across_polls_sync_and_async_include_context(is_async: bool):
     now = 100.0
 
     def fake_clock() -> float:
         return now
 
     def fake_sleep(dt: float) -> None:
+        nonlocal now
+        now += dt
+
+    async def fake_asleep(dt: float) -> None:
         nonlocal now
         now += dt
 
@@ -566,12 +571,27 @@ def test_wait_for_job_timeout_across_polls_uses_clock():
             }
         )
 
-    client = Subtext("stx_key", transport=transport, sleep_fn=fake_sleep, clock_fn=fake_clock)
-    with pytest.raises(SubtextError) as exc_info:
-        client.wait_for_job("job_slow2", poll_interval=2.0, timeout=5.0)
-    assert exc_info.value.code == "timeout"
-    assert exc_info.value.status == 504
-    assert exc_info.value.retryable is True
+    if not is_async:
+        client = Subtext("stx_key", transport=transport, sleep_fn=fake_sleep, clock_fn=fake_clock)
+        with pytest.raises(SubtextError) as exc_info:
+            client.wait_for_job("job_slow2", poll_interval=2.0, timeout=5.0)
+        err = exc_info.value
+    else:
+        async def run_async() -> SubtextError:
+            async with AsyncSubtext(
+                "stx_key", transport=transport, sleep_fn=fake_asleep, clock_fn=fake_clock
+            ) as aclient:
+                with pytest.raises(SubtextError) as exc_info:
+                    await aclient.wait_for_job("job_slow2", poll_interval=2.0, timeout=5.0)
+                return exc_info.value
+
+        err = asyncio.run(run_async())
+
+    assert err.code == "timeout"
+    assert err.status == 504
+    assert err.retryable is True
+    assert "job_slow2" in err.message
+    assert "last status: running" in err.message
 
 
 _ERR_500 = '{"error":{"code":"internal_error","message":"boom","retryable":true}}'
@@ -787,6 +807,14 @@ def test_discovery_and_batch_validation_rejects_bad_inputs_before_network():
         )
     with pytest.raises(SubtextError):
         client.batch_transcripts(playlist="PL1234567890", webhook_url="https://")
+    with pytest.raises(SubtextError):
+        client.batch_transcripts(playlist="PL1234567890", webhook_url="https://[invalid")
+    with pytest.raises(SubtextError):
+        client.batch_transcripts(playlist="PL1234567890", webhook_url="https:///hook")
+    with pytest.raises(SubtextError):
+        client.batch_transcripts(
+            playlist="PL1234567890", webhook_url="https:hooks.example.com/x"
+        )
     with pytest.raises(SubtextError):
         client.batch_transcripts(playlist="PL1234567890", webhook_url="   ")
     with pytest.raises(SubtextError):

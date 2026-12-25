@@ -584,8 +584,24 @@ def _build_batch_payload(
                 param="webhook_url",
             )
         clean_wh = webhook_url.strip()
-        parts = urllib.parse.urlsplit(clean_wh)
-        if parts.scheme.lower() != "https" or not parts.hostname:
+        if not re.match(r"^https://[^/\\?#\s]", clean_wh, re.IGNORECASE):
+            raise SubtextError(
+                "webhook_url must be a valid https:// URL with a host",
+                code="invalid_parameter",
+                status=422,
+                param="webhook_url",
+            )
+        try:
+            parts = urllib.parse.urlsplit(clean_wh)
+            host = parts.hostname
+        except ValueError as exc:
+            raise SubtextError(
+                "webhook_url must be a valid https:// URL with a host",
+                code="invalid_parameter",
+                status=422,
+                param="webhook_url",
+            ) from exc
+        if parts.scheme.lower() != "https" or not host:
             raise SubtextError(
                 "webhook_url must be a valid https:// URL with a host",
                 code="invalid_parameter",
@@ -1158,19 +1174,39 @@ class Subtext:
         """Poll `job()` until `completed` or `failed`, raising `SubtextError` on timeout."""
         interval, max_wait = _validate_wait_params(poll_interval, timeout)
         deadline = self._clock() + max_wait
+        last_status = "unknown"
         while True:
-            current = self._job(job_id, limit=limit, offset=offset, deadline=deadline)
+            try:
+                current = self._job(job_id, limit=limit, offset=offset, deadline=deadline)
+            except SubtextError as exc:
+                if exc.code == "timeout" and deadline - self._clock() <= 0:
+                    raise SubtextError(
+                        f"Timed out waiting for batch job {job_id} (last status: {last_status})",
+                        code="timeout",
+                        status=504,
+                        retryable=True,
+                        raw=exc.raw,
+                    ) from exc
+                raise
+            last_status = current.status
             if current.is_done:
                 return current
             remaining = deadline - self._clock()
             if remaining <= 0:
                 raise SubtextError(
-                    f"Timed out waiting for batch job {job_id} (last status: {current.status})",
+                    f"Timed out waiting for batch job {job_id} (last status: {last_status})",
                     code="timeout",
                     status=504,
                     retryable=True,
                 )
             self._sleep(min(interval, remaining))
+            if deadline - self._clock() <= 0:
+                raise SubtextError(
+                    f"Timed out waiting for batch job {job_id} (last status: {last_status})",
+                    code="timeout",
+                    status=504,
+                    retryable=True,
+                )
 
     def account(self) -> Account:
         """Check remaining credits, plan, rate limit, and key cap (0 credits; needs key)."""
@@ -1694,19 +1730,39 @@ class AsyncSubtext:
     ) -> BatchJob:
         interval, max_wait = _validate_wait_params(poll_interval, timeout)
         deadline = self._clock() + max_wait
+        last_status = "unknown"
         while True:
-            current = await self._ajob(job_id, limit=limit, offset=offset, deadline=deadline)
+            try:
+                current = await self._ajob(job_id, limit=limit, offset=offset, deadline=deadline)
+            except SubtextError as exc:
+                if exc.code == "timeout" and deadline - self._clock() <= 0:
+                    raise SubtextError(
+                        f"Timed out waiting for batch job {job_id} (last status: {last_status})",
+                        code="timeout",
+                        status=504,
+                        retryable=True,
+                        raw=exc.raw,
+                    ) from exc
+                raise
+            last_status = current.status
             if current.is_done:
                 return current
             remaining = deadline - self._clock()
             if remaining <= 0:
                 raise SubtextError(
-                    f"Timed out waiting for batch job {job_id} (last status: {current.status})",
+                    f"Timed out waiting for batch job {job_id} (last status: {last_status})",
                     code="timeout",
                     status=504,
                     retryable=True,
                 )
             await self._asleep(min(interval, remaining))
+            if deadline - self._clock() <= 0:
+                raise SubtextError(
+                    f"Timed out waiting for batch job {job_id} (last status: {last_status})",
+                    code="timeout",
+                    status=504,
+                    retryable=True,
+                )
 
     async def account(self) -> Account:
         return Account.from_dict(await self._arequest_json("/api/v1/account", None, {}))
