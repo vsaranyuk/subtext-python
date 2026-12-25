@@ -49,7 +49,7 @@ latest = client.channel_latest("@3blue1brown")  # 0 credits (RSS)
 created = client.batch_transcripts(
     videos=["dQw4w9WgXcQ", "arj7oStGLkU"],
     format="md",
-    idempotency_key="batch-demo-1",
+    idempotency_key="batch-2026-12-25-run-1",  # unique per logical batch; reuse only when retrying
 )
 done = client.wait_for_job(created.job_id)
 for item in done.results:
@@ -105,7 +105,9 @@ Every sync method on `Subtext` has an async twin on `AsyncSubtext` (with `aiter_
 
 ## Error handling and retries
 
-By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls up to 2 times (`max_retries=2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch`, ambiguous network errors and `500`/`502`/`504` responses are only retried when `idempotency_key` is provided (so a dropped connection never spawns a duplicate batch job). Pass `idempotency_key` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Pass `max_retries=0` to disable retries.
+By default, the client retries retryable `429`, `500`, `502`, `503`, and `504` responses (plus transient network errors) on `GET` calls up to 2 times (`max_retries=2`), honoring `Retry-After` (capped at 30 seconds). On `POST /api/v1/transcript/batch` without an `idempotency_key`, only explicit pre-commit API rejections (`429 rate_limited`, `503 busy`) are retried — generic proxy `503`, `500`/`502`/`504`, and network drops do not retry unless `idempotency_key` is provided (preventing duplicate batch jobs). Pass `idempotency_key` on transcripts, comments, discovery, or batch calls for guaranteed zero double-charging. Pass `max_retries=0` to disable retries.
+
+Custom `transport` callables for testing accept `(url, headers, timeout)` for `GET` calls; to intercept `POST` calls such as `batch_transcripts()`, also accept keyword arguments `method: str = "GET"` and `body: bytes | None = None` (or `**kwargs`).
 
 Refused calls (`no_captions`, `language_not_available`, `comments_disabled`, `video_unavailable`) cost 0 credits and raise `SubtextError`:
 

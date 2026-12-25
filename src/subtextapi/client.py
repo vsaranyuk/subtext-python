@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol, cast
 
 from .errors import SubtextError
 from .models import (
@@ -47,7 +47,7 @@ DEFAULT_BASE_URL = "https://subtextapi.com"
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MAX_RETRIES = 2
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
-_SAFE_POST_RETRY_CODES = frozenset({"rate_limited", "busy", "source_unavailable"})
+_SAFE_POST_RETRY_CODES = frozenset({"rate_limited", "busy"})
 IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{4,64}$")
 CURSOR_PREFIX = "cur_v1."
@@ -74,7 +74,22 @@ class HttpResponse:
     body: bytes
 
 
-Transport = Callable[..., HttpResponse]
+LegacyTransport = Callable[[str, dict[str, str], float], HttpResponse]
+
+
+class PostTransport(Protocol):
+    def __call__(
+        self,
+        url: str,
+        headers: dict[str, str],
+        timeout: float,
+        *,
+        method: str = ...,
+        body: bytes | None = ...,
+    ) -> HttpResponse: ...
+
+
+Transport = LegacyTransport | PostTransport
 
 
 def _default_transport(
@@ -560,18 +575,37 @@ def _build_batch_payload(
         payload["translate"] = translate.strip()
     if timestamps:
         payload["timestamps"] = True
-    if webhook_url is not None and webhook_url.strip():
-        clean_wh = webhook_url.strip()
-        if not clean_wh.startswith("https://"):
+    if webhook_url is not None:
+        if not isinstance(webhook_url, str) or not webhook_url.strip():
             raise SubtextError(
-                "webhook_url must start with https://",
+                "webhook_url must be a valid https:// URL",
+                code="invalid_parameter",
+                status=422,
+                param="webhook_url",
+            )
+        clean_wh = webhook_url.strip()
+        parts = urllib.parse.urlsplit(clean_wh)
+        if parts.scheme.lower() != "https" or not parts.hostname:
+            raise SubtextError(
+                "webhook_url must be a valid https:// URL with a host",
                 code="invalid_parameter",
                 status=422,
                 param="webhook_url",
             )
         payload["webhook_url"] = clean_wh
 
-    return payload, _idempotency_headers(idempotency_key)
+    headers: dict[str, str] = {}
+    if idempotency_key is not None:
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+            raise SubtextError(
+                "idempotency_key must be non-empty when provided",
+                code="invalid_parameter",
+                status=422,
+                param="Idempotency-Key",
+            )
+        headers["Idempotency-Key"] = _validate_idempotency_key(idempotency_key)
+
+    return payload, headers
 
 
 def _validate_wait_params(poll_interval: float, timeout: float) -> tuple[float, float]:
@@ -579,11 +613,11 @@ def _validate_wait_params(poll_interval: float, timeout: float) -> tuple[float, 
         isinstance(poll_interval, bool)
         or not isinstance(poll_interval, (int, float))
         or not math.isfinite(poll_interval)
-        or poll_interval < 0
+        or poll_interval <= 0
     )
     if bad_poll:
         raise SubtextError(
-            "poll_interval must be a finite number >= 0",
+            "poll_interval must be a finite number > 0",
             code="invalid_parameter",
             status=422,
             param="poll_interval",
@@ -1089,6 +1123,16 @@ class Subtext:
 
     def job(self, job_id: str, *, limit: int = 50, offset: int = 0) -> BatchJob:
         """Poll an async batch transcript job (0 credits; results kept for 24 hours)."""
+        return self._job(job_id, limit=limit, offset=offset)
+
+    def _job(
+        self,
+        job_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        deadline: float | None = None,
+    ) -> BatchJob:
         clean_id = _validate_job_id(job_id)
         _validate_int_range(limit, low=1, high=50, param="limit")
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
@@ -1100,7 +1144,7 @@ class Subtext:
             )
         path = f"/api/v1/jobs/{urllib.parse.quote(clean_id, safe='')}"
         params = {"limit": str(limit), "offset": str(offset)}
-        return BatchJob.from_dict(self._request_json(path, params, {}))
+        return BatchJob.from_dict(self._request_json(path, params, {}, deadline=deadline))
 
     def wait_for_job(
         self,
@@ -1115,7 +1159,7 @@ class Subtext:
         interval, max_wait = _validate_wait_params(poll_interval, timeout)
         deadline = self._clock() + max_wait
         while True:
-            current = self.job(job_id, limit=limit, offset=offset)
+            current = self._job(job_id, limit=limit, offset=offset, deadline=deadline)
             if current.is_done:
                 return current
             remaining = deadline - self._clock()
@@ -1126,9 +1170,7 @@ class Subtext:
                     status=504,
                     retryable=True,
                 )
-            sleep_for = min(interval, remaining)
-            if sleep_for > 0:
-                self._sleep(sleep_for)
+            self._sleep(min(interval, remaining))
 
     def account(self) -> Account:
         """Check remaining credits, plan, rate limit, and key cap (0 credits; needs key)."""
@@ -1163,19 +1205,29 @@ class Subtext:
         *,
         method: str = "GET",
         body: bytes | None = None,
+        timeout: float | None = None,
     ) -> HttpResponse:
+        call_timeout = self._timeout if timeout is None else timeout
         if method == "GET" and body is None:
-            return self._transport(url, headers, self._timeout)
+            return self._transport(url, headers, call_timeout)
         if not self._transport_supports_post:
             raise TypeError(
                 "Custom transport must accept `method` and `body` keyword arguments for POST calls"
             )
-        return self._transport(url, headers, self._timeout, method=method, body=body)
+        post_transport = cast(PostTransport, self._transport)
+        return post_transport(url, headers, call_timeout, method=method, body=body)
 
     def _request_json(
-        self, path: str, params: dict[str, str] | None, extra_headers: dict[str, str]
+        self,
+        path: str,
+        params: dict[str, str] | None,
+        extra_headers: dict[str, str],
+        *,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
-        resp = self._execute(path, params, extra_headers, accept="application/json")
+        resp = self._execute(
+            path, params, extra_headers, accept="application/json", deadline=deadline
+        )
         return _decode_json_body(resp)
 
     def _request_json_post(
@@ -1211,19 +1263,41 @@ class Subtext:
         method: str = "GET",
         body: bytes | None = None,
         content_type: str | None = None,
+        deadline: float | None = None,
     ) -> HttpResponse:
         url, headers = self._prepare_request(
             path, params, extra_headers, accept=accept, content_type=content_type
         )
         has_idem = "Idempotency-Key" in headers
         for attempt in range(self._max_retries + 1):
+            call_timeout = self._timeout
+            if deadline is not None:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise SubtextError(
+                        "Request timed out", code="timeout", status=504, retryable=True
+                    )
+                call_timeout = min(call_timeout, remaining)
             try:
-                resp = self._call_transport(url, headers, method=method, body=body)
+                resp = self._call_transport(
+                    url, headers, method=method, body=body, timeout=call_timeout
+                )
             except _NETWORK_ERRORS as exc:
                 err = _transport_error(exc)
+                if deadline is not None and deadline - self._clock() <= 0:
+                    raise SubtextError(
+                        "Request timed out", code="timeout", status=504, retryable=True, raw=exc
+                    ) from exc
                 if attempt >= self._max_retries or (method == "POST" and not has_idem):
                     raise err from exc
-                self._sleep(_retry_delay(attempt, None))
+                delay = _retry_delay(attempt, None)
+                if deadline is not None:
+                    remaining = deadline - self._clock()
+                    if remaining <= 0 or delay >= remaining:
+                        raise SubtextError(
+                            "Request timed out", code="timeout", status=504, retryable=True, raw=exc
+                        ) from exc
+                self._sleep(delay)
                 continue
 
             if 200 <= resp.status < 300:
@@ -1236,6 +1310,12 @@ class Subtext:
                 raise err
 
             delay = _retry_delay(attempt, err.retry_after)
+            if deadline is not None:
+                remaining = deadline - self._clock()
+                if remaining <= 0 or delay >= remaining:
+                    raise SubtextError(
+                        "Request timed out", code="timeout", status=504, retryable=True
+                    )
             if delay > 0:
                 self._sleep(delay)
 
@@ -1580,6 +1660,16 @@ class AsyncSubtext:
         return BatchJobCreated.from_dict(data)
 
     async def job(self, job_id: str, *, limit: int = 50, offset: int = 0) -> BatchJob:
+        return await self._ajob(job_id, limit=limit, offset=offset)
+
+    async def _ajob(
+        self,
+        job_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        deadline: float | None = None,
+    ) -> BatchJob:
         clean_id = _validate_job_id(job_id)
         _validate_int_range(limit, low=1, high=50, param="limit")
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
@@ -1591,7 +1681,7 @@ class AsyncSubtext:
             )
         path = f"/api/v1/jobs/{urllib.parse.quote(clean_id, safe='')}"
         params = {"limit": str(limit), "offset": str(offset)}
-        return BatchJob.from_dict(await self._arequest_json(path, params, {}))
+        return BatchJob.from_dict(await self._arequest_json(path, params, {}, deadline=deadline))
 
     async def wait_for_job(
         self,
@@ -1605,7 +1695,7 @@ class AsyncSubtext:
         interval, max_wait = _validate_wait_params(poll_interval, timeout)
         deadline = self._clock() + max_wait
         while True:
-            current = await self.job(job_id, limit=limit, offset=offset)
+            current = await self._ajob(job_id, limit=limit, offset=offset, deadline=deadline)
             if current.is_done:
                 return current
             remaining = deadline - self._clock()
@@ -1616,17 +1706,22 @@ class AsyncSubtext:
                     status=504,
                     retryable=True,
                 )
-            sleep_for = min(interval, remaining)
-            if sleep_for > 0:
-                await self._asleep(sleep_for)
+            await self._asleep(min(interval, remaining))
 
     async def account(self) -> Account:
         return Account.from_dict(await self._arequest_json("/api/v1/account", None, {}))
 
     async def _arequest_json(
-        self, path: str, params: dict[str, str] | None, extra_headers: dict[str, str]
+        self,
+        path: str,
+        params: dict[str, str] | None,
+        extra_headers: dict[str, str],
+        *,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
-        resp = await self._aexecute(path, params, extra_headers, accept="application/json")
+        resp = await self._aexecute(
+            path, params, extra_headers, accept="application/json", deadline=deadline
+        )
         return _decode_json_body(resp)
 
     async def _arequest_json_post(
@@ -1662,21 +1757,46 @@ class AsyncSubtext:
         method: str = "GET",
         body: bytes | None = None,
         content_type: str | None = None,
+        deadline: float | None = None,
     ) -> HttpResponse:
         url, headers = self._sync._prepare_request(
             path, params, extra_headers, accept=accept, content_type=content_type
         )
         has_idem = "Idempotency-Key" in headers
         for attempt in range(self._sync._max_retries + 1):
+            call_timeout = self._sync._timeout
+            if deadline is not None:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise SubtextError(
+                        "Request timed out", code="timeout", status=504, retryable=True
+                    )
+                call_timeout = min(call_timeout, remaining)
             try:
                 resp = await asyncio.to_thread(
-                    self._sync._call_transport, url, headers, method=method, body=body
+                    self._sync._call_transport,
+                    url,
+                    headers,
+                    method=method,
+                    body=body,
+                    timeout=call_timeout,
                 )
             except _NETWORK_ERRORS as exc:
                 err = _transport_error(exc)
+                if deadline is not None and deadline - self._clock() <= 0:
+                    raise SubtextError(
+                        "Request timed out", code="timeout", status=504, retryable=True, raw=exc
+                    ) from exc
                 if attempt >= self._sync._max_retries or (method == "POST" and not has_idem):
                     raise err from exc
-                await self._asleep(_retry_delay(attempt, None))
+                delay = _retry_delay(attempt, None)
+                if deadline is not None:
+                    remaining = deadline - self._clock()
+                    if remaining <= 0 or delay >= remaining:
+                        raise SubtextError(
+                            "Request timed out", code="timeout", status=504, retryable=True, raw=exc
+                        ) from exc
+                await self._asleep(delay)
                 continue
 
             if 200 <= resp.status < 300:
@@ -1689,6 +1809,12 @@ class AsyncSubtext:
                 raise err
 
             delay = _retry_delay(attempt, err.retry_after)
+            if deadline is not None:
+                remaining = deadline - self._clock()
+                if remaining <= 0 or delay >= remaining:
+                    raise SubtextError(
+                        "Request timed out", code="timeout", status=504, retryable=True
+                    )
             if delay > 0:
                 await self._asleep(delay)
 

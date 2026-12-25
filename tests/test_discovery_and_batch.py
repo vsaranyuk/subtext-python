@@ -9,6 +9,8 @@ import pytest
 
 from subtextapi import (
     AsyncSubtext,
+    BatchFormat,
+    ChannelTab,
     HttpResponse,
     SearchChannelItem,
     SearchPlaylistItem,
@@ -29,8 +31,26 @@ def _json_resp(
     )
 
 
-def test_version_is_1_1_0():
+def _queued_batch_resp(job_id: str = "job_retry1") -> HttpResponse:
+    return _json_resp(
+        {
+            "job_id": job_id,
+            "status": "queued",
+            "kind": "videos",
+            "total_items": 1,
+            "poll_url": f"/api/v1/jobs/{job_id}",
+            "created_at": 1,
+            "expires_at": 2,
+        },
+        status=202,
+    )
+
+
+def test_version_and_public_type_alias_exports():
     assert __version__ == "1.1.0"
+    fmt: BatchFormat = "md"
+    tab: ChannelTab = "videos"
+    assert fmt == "md" and tab == "videos"
 
 
 def test_video_metadata_and_idempotency():
@@ -82,7 +102,84 @@ def test_video_metadata_and_idempotency():
     assert meta.credits_remaining == 98
 
 
-def test_playlist_channel_and_search_pagination_avoid_duplicate_primary_and_cursor():
+def test_models_handle_explicit_json_null_values_safely():
+    def transport(url: str, _headers: dict[str, str], _timeout: float) -> HttpResponse:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.path == "/api/v1/video":
+            return _json_resp(
+                {
+                    "video_id": "live1234567",
+                    "url": None,
+                    "title": None,
+                    "description": None,
+                    "author": None,
+                    "author_id": None,
+                    "author_url": None,
+                    "duration": None,
+                    "views": None,
+                    "likes": None,
+                    "published_at": None,
+                    "tags": None,
+                    "chapters": None,
+                    "thumbnail_url": None,
+                    "is_live": True,
+                    "default_language": None,
+                    "available_languages": None,
+                    "credits_remaining": None,
+                }
+            )
+        return _json_resp(
+            {
+                "job_id": "job_nulls1",
+                "kind": "videos",
+                "status": "running",
+                "total_items": 1,
+                "completed_items": 0,
+                "failed_items": 0,
+                "credits_charged": 0,
+                "has_webhook": False,
+                "created_at": 1,
+                "started_at": None,
+                "finished_at": None,
+                "expires_at": 2,
+                "error": None,
+                "results": [
+                    {
+                        "index": 0,
+                        "video_id": "dQw4w9WgXcQ",
+                        "url": None,
+                        "status": "pending",
+                        "title": None,
+                        "author": None,
+                        "language": None,
+                        "duration": None,
+                        "charged": None,
+                        "transcript": None,
+                        "error_code": None,
+                        "error": None,
+                    }
+                ],
+            }
+        )
+
+    client = Subtext("stx_test", transport=transport)
+    meta = client.video("live1234567")
+    assert meta.title == ""
+    assert meta.duration == 0
+    assert meta.views is None
+    assert meta.tags == []
+
+    job = client.job("job_nulls1")
+    item = job.results[0]
+    assert item.title == ""
+    assert item.author == ""
+    assert item.language == ""
+    assert item.duration == 0.0
+    assert item.charged == 0
+    assert item.transcript is None
+
+
+def test_playlist_channel_and_search_pagination_and_bare_cursor():
     seen_queries: list[tuple[str, dict[str, list[str]]]] = []
 
     def transport(url: str, _headers: dict[str, str], _timeout: float) -> HttpResponse:
@@ -190,7 +287,9 @@ def test_playlist_channel_and_search_pagination_avoid_duplicate_primary_and_curs
     assert [p.items[0].video_id for p in sr_pages] == ["sr1", "sr2"]
     assert isinstance(sr_pages[0].items[0], SearchVideoItem)
 
-    # Second page requests MUST send cursor without primary param (and without tab on channel).
+    # Bare cur_v1. cursor passed positionally also maps cleanly to cursor query param.
+    client.playlist("cur_v1.direct_pl", limit=5)
+
     assert seen_queries[0] == ("/api/v1/playlist", {"limit": ["10"], "playlist": ["PL1234567890"]})
     assert seen_queries[1] == ("/api/v1/playlist", {"limit": ["10"], "cursor": ["cur_v1.pl_next"]})
     assert seen_queries[2] == (
@@ -212,6 +311,7 @@ def test_playlist_channel_and_search_pagination_avoid_duplicate_primary_and_curs
         },
     )
     assert seen_queries[5] == ("/api/v1/search", {"cursor": ["cur_v1.sr_next"]})
+    assert seen_queries[6] == ("/api/v1/playlist", {"limit": ["5"], "cursor": ["cur_v1.direct_pl"]})
 
 
 def test_resolve_channel_latest_and_search_item_discriminated_union():
@@ -327,18 +427,7 @@ def test_batch_transcripts_post_job_polling_and_wait_for_job():
         calls.append((method, url, headers, body))
         parsed = urllib.parse.urlsplit(url)
         if method == "POST" and parsed.path == "/api/v1/transcript/batch":
-            return _json_resp(
-                {
-                    "job_id": "job_01example",
-                    "status": "queued",
-                    "kind": "videos",
-                    "total_items": 2,
-                    "poll_url": "/api/v1/jobs/job_01example",
-                    "created_at": 1797392900,
-                    "expires_at": 1797479300,
-                },
-                status=202,
-            )
+            return _queued_batch_resp("job_01example")
         if method == "GET" and parsed.path == "/api/v1/jobs/job_01example":
             polls += 1
             status = "running" if polls == 1 else "completed"
@@ -384,7 +473,7 @@ def test_batch_transcripts_post_job_polling_and_wait_for_job():
         format="text",
         timestamps=True,
         lang="en",
-        webhook_url="https://hooks.example.com/subtext",
+        webhook_url="HTTPS://hooks.example.com/subtext",
         idempotency_key="batch-1",
     )
     assert created.job_id == "job_01example"
@@ -400,7 +489,7 @@ def test_batch_transcripts_post_job_polling_and_wait_for_job():
         "videos": ["dQw4w9WgXcQ", "arj7oStGLkU"],
         "lang": "en",
         "timestamps": True,
-        "webhook_url": "https://hooks.example.com/subtext",
+        "webhook_url": "HTTPS://hooks.example.com/subtext",
     }
 
     done = client.wait_for_job("job_01example", poll_interval=0.5, timeout=10.0)
@@ -411,7 +500,44 @@ def test_batch_transcripts_post_job_polling_and_wait_for_job():
     assert sleeps == [0.5]
 
 
-def test_wait_for_job_timeout_uses_clock():
+def test_wait_for_job_caps_per_call_timeout_and_retry_sleeps_to_deadline():
+    now = 100.0
+    seen_timeouts: list[float] = []
+
+    def fake_clock() -> float:
+        return now
+
+    def fake_sleep(dt: float) -> None:
+        nonlocal now
+        now += dt
+
+    def slow_transport(_url: str, _headers: dict[str, str], timeout: float) -> HttpResponse:
+        nonlocal now
+        seen_timeouts.append(timeout)
+        now += 3.0
+        return _json_resp(
+            {"error": {"code": "rate_limited", "message": "Slow down", "retryable": True}},
+            status=429,
+            headers={"retry-after": "30"},
+        )
+
+    client = Subtext(
+        "stx_key",
+        timeout=60.0,
+        max_retries=2,
+        transport=slow_transport,
+        sleep_fn=fake_sleep,
+        clock_fn=fake_clock,
+    )
+    with pytest.raises(SubtextError) as exc_info:
+        client.wait_for_job("job_slow1", poll_interval=1.0, timeout=5.0)
+    assert exc_info.value.code == "timeout"
+    assert exc_info.value.status == 504
+    assert seen_timeouts == [5.0]
+    assert now == 103.0  # did NOT sleep 30s past the 5s deadline
+
+
+def test_wait_for_job_timeout_across_polls_uses_clock():
     now = 100.0
 
     def fake_clock() -> float:
@@ -424,7 +550,7 @@ def test_wait_for_job_timeout_uses_clock():
     def transport(_url: str, _headers: dict[str, str], _timeout: float) -> HttpResponse:
         return _json_resp(
             {
-                "job_id": "job_slow1",
+                "job_id": "job_slow2",
                 "kind": "videos",
                 "status": "running",
                 "total_items": 1,
@@ -442,13 +568,110 @@ def test_wait_for_job_timeout_uses_clock():
 
     client = Subtext("stx_key", transport=transport, sleep_fn=fake_sleep, clock_fn=fake_clock)
     with pytest.raises(SubtextError) as exc_info:
-        client.wait_for_job("job_slow1", poll_interval=2.0, timeout=5.0)
+        client.wait_for_job("job_slow2", poll_interval=2.0, timeout=5.0)
     assert exc_info.value.code == "timeout"
     assert exc_info.value.status == 504
     assert exc_info.value.retryable is True
 
 
-def test_post_retry_safety_guards_against_duplicate_batches_without_idempotency_key():
+_ERR_500 = '{"error":{"code":"internal_error","message":"boom","retryable":true}}'
+_ERR_504 = '{"error":{"code":"timeout","message":"timeout","retryable":true}}'
+_ERR_429 = '{"error":{"code":"rate_limited","message":"slow","retryable":true}}'
+_ERR_503_BUSY = '{"error":{"code":"busy","message":"db busy","retryable":true}}'
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    ("status", "body", "idempotency_key", "expected_attempts", "should_succeed"),
+    [
+        # Without idempotency_key: 500/502/504 and generic proxy 503 make exactly 1 attempt.
+        (500, _ERR_500, None, 1, False),
+        (502, "Bad Gateway", None, 1, False),
+        (504, _ERR_504, None, 1, False),
+        (503, "Service Unavailable (proxy)", None, 1, False),
+        # Without idempotency_key: explicit pre-commit 429 rate_limited & 503 busy DO retry.
+        (429, _ERR_429, None, 2, True),
+        (503, _ERR_503_BUSY, None, 2, True),
+        # With idempotency_key: 500/502/503/504 all retry safely with identical key & body.
+        (500, _ERR_500, "k-500", 2, True),
+        (502, "Bad Gateway", "k-502", 2, True),
+        (503, "Service Unavailable (proxy)", "k-503", 2, True),
+        (504, _ERR_504, "k-504", 2, True),
+    ],
+)
+def test_post_http_retry_matrix_sync_and_async(
+    is_async: bool,
+    status: int,
+    body: str,
+    idempotency_key: str | None,
+    expected_attempts: int,
+    should_succeed: bool,
+):
+    attempts = 0
+    seen_keys: list[str | None] = []
+    seen_bodies: list[bytes | None] = []
+
+    def kwargs_transport(
+        _url: str, headers: dict[str, str], _timeout: float, **kwargs: object
+    ) -> HttpResponse:
+        nonlocal attempts
+        attempts += 1
+        assert kwargs.get("method") == "POST"
+        seen_keys.append(headers.get("Idempotency-Key"))
+        raw_body = kwargs.get("body")
+        seen_bodies.append(raw_body if isinstance(raw_body, bytes) else None)
+        if attempts == 1:
+            return HttpResponse(
+                status=status,
+                headers={"retry-after": "0"},
+                body=body.encode("utf-8"),
+            )
+        return _queued_batch_resp()
+
+    if not is_async:
+        client = Subtext(
+            "stx_key", max_retries=2, transport=kwargs_transport, sleep_fn=lambda _: None
+        )
+        if should_succeed:
+            res = client.batch_transcripts(
+                videos=["dQw4w9WgXcQ"], idempotency_key=idempotency_key
+            )
+            assert res.job_id == "job_retry1"
+        else:
+            with pytest.raises(SubtextError):
+                client.batch_transcripts(videos=["dQw4w9WgXcQ"], idempotency_key=idempotency_key)
+    else:
+        async def fake_asleep(_dt: float) -> None:
+            return None
+
+        async def run_async() -> None:
+            async with AsyncSubtext(
+                "stx_key", max_retries=2, transport=kwargs_transport, sleep_fn=fake_asleep
+            ) as aclient:
+                if should_succeed:
+                    res = await aclient.batch_transcripts(
+                        videos=["dQw4w9WgXcQ"], idempotency_key=idempotency_key
+                    )
+                    assert res.job_id == "job_retry1"
+                else:
+                    with pytest.raises(SubtextError):
+                        await aclient.batch_transcripts(
+                            videos=["dQw4w9WgXcQ"], idempotency_key=idempotency_key
+                        )
+
+        asyncio.run(run_async())
+
+    assert attempts == expected_attempts
+    if expected_attempts == 2 and idempotency_key:
+        assert seen_keys == [idempotency_key, idempotency_key]
+        assert seen_bodies[0] == seen_bodies[1]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(("idem_key", "expected_attempts"), [(None, 1), ("safe-batch", 2)])
+def test_post_network_error_retry_safety_sync_and_async(
+    is_async: bool, idem_key: str | None, expected_attempts: int
+):
     attempts = 0
 
     def flaky_post(
@@ -464,34 +687,38 @@ def test_post_retry_safety_guards_against_duplicate_batches_without_idempotency_
         assert method == "POST" and body is not None
         if attempts == 1:
             raise urllib.error.URLError("connection dropped after send")
-        return _json_resp(
-            {
-                "job_id": "job_retry1",
-                "status": "queued",
-                "kind": "videos",
-                "total_items": 1,
-                "poll_url": "/api/v1/jobs/job_retry1",
-                "created_at": 1,
-                "expires_at": 2,
-            },
-            status=202,
-        )
+        return _queued_batch_resp()
 
-    # Without Idempotency-Key: network error must NOT retry POST.
-    no_idem_client = Subtext(
-        "stx_key", max_retries=2, transport=flaky_post, sleep_fn=lambda _: None
-    )
-    with pytest.raises(SubtextError) as exc_info:
-        no_idem_client.batch_transcripts(videos=["dQw4w9WgXcQ"])
-    assert exc_info.value.code == "network_error"
-    assert attempts == 1
+    if not is_async:
+        client = Subtext("stx_key", max_retries=2, transport=flaky_post, sleep_fn=lambda _: None)
+        if idem_key is None:
+            with pytest.raises(SubtextError) as exc_info:
+                client.batch_transcripts(videos=["dQw4w9WgXcQ"])
+            assert exc_info.value.code == "network_error"
+        else:
+            res = client.batch_transcripts(videos=["dQw4w9WgXcQ"], idempotency_key=idem_key)
+            assert res.job_id == "job_retry1"
+    else:
+        async def fake_asleep(_dt: float) -> None:
+            return None
 
-    # With Idempotency-Key: network error DOES retry POST safely.
-    attempts = 0
-    idem_client = Subtext("stx_key", max_retries=2, transport=flaky_post, sleep_fn=lambda _: None)
-    created = idem_client.batch_transcripts(videos=["dQw4w9WgXcQ"], idempotency_key="safe-batch")
-    assert created.job_id == "job_retry1"
-    assert attempts == 2
+        async def run_async() -> None:
+            async with AsyncSubtext(
+                "stx_key", max_retries=2, transport=flaky_post, sleep_fn=fake_asleep
+            ) as aclient:
+                if idem_key is None:
+                    with pytest.raises(SubtextError) as exc_info:
+                        await aclient.batch_transcripts(videos=["dQw4w9WgXcQ"])
+                    assert exc_info.value.code == "network_error"
+                else:
+                    res = await aclient.batch_transcripts(
+                        videos=["dQw4w9WgXcQ"], idempotency_key=idem_key
+                    )
+                    assert res.job_id == "job_retry1"
+
+        asyncio.run(run_async())
+
+    assert attempts == expected_attempts
 
 
 def test_legacy_3_arg_transport_raises_clear_type_error_on_post():
@@ -559,11 +786,19 @@ def test_discovery_and_batch_validation_rejects_bad_inputs_before_network():
             playlist="PL1234567890", webhook_url="http://insecure.example.com/hook"
         )
     with pytest.raises(SubtextError):
+        client.batch_transcripts(playlist="PL1234567890", webhook_url="https://")
+    with pytest.raises(SubtextError):
+        client.batch_transcripts(playlist="PL1234567890", webhook_url="   ")
+    with pytest.raises(SubtextError):
+        client.batch_transcripts(videos=["dQw4w9WgXcQ"], idempotency_key="   ")
+    with pytest.raises(SubtextError):
         client.job("../etc")
     with pytest.raises(SubtextError):
         client.job("job_01example", limit=51)
     with pytest.raises(SubtextError):
         client.job("job_01example", offset=-1)
+    with pytest.raises(SubtextError):
+        client.wait_for_job("job_01example", poll_interval=0)
     with pytest.raises(SubtextError):
         client.wait_for_job("job_01example", poll_interval=-1)
     with pytest.raises(SubtextError):
@@ -618,19 +853,13 @@ def test_async_discovery_and_batch_end_to_end():
                 }
             )
         if method == "POST" and parsed.path == "/api/v1/transcript/batch":
-            assert body is not None and json.loads(body.decode("utf-8"))["channel"] == "@demo"
-            return _json_resp(
-                {
-                    "job_id": "job_async1",
-                    "status": "queued",
-                    "kind": "channel",
-                    "total_items": 5,
-                    "poll_url": "/api/v1/jobs/job_async1",
-                    "created_at": 1,
-                    "expires_at": 2,
-                },
-                status=202,
-            )
+            assert body is not None and json.loads(body.decode("utf-8")) == {
+                "format": "json",
+                "limit": 5,
+                "channel": "@demo",
+                "tab": "videos",
+            }
+            return _queued_batch_resp("job_async1")
         if parsed.path == "/api/v1/jobs/job_async1":
             polls += 1
             return _json_resp(

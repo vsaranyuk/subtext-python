@@ -10,11 +10,23 @@ SearchType = Literal["video", "channel", "playlist"]
 SearchSort = Literal["relevance", "views", "date"]
 UploadDateFilter = Literal["all", "hour", "today", "week", "month", "year"]
 DurationFilter = Literal["all", "short", "medium", "long"]
-LatestSource = Literal["rss", "browse"]
 BatchFormat = Literal["json", "text", "md", "srt", "vtt"]
-BatchSourceKind = Literal["videos", "playlist", "channel"]
-BatchJobStatus = Literal["queued", "running", "completed", "failed"]
-BatchItemStatus = Literal["pending", "running", "completed", "failed"]
+
+
+def _str(value: Any, default: str = "") -> str:
+    return default if value is None else str(value)
+
+
+def _int(value: Any, default: int = 0) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    return int(value)
+
+
+def _float(value: Any, default: float = 0.0) -> float:
+    if value is None or isinstance(value, bool):
+        return default
+    return float(value)
 
 
 def _opt_int(value: Any) -> int | None:
@@ -61,24 +73,24 @@ class Transcript:
         raw_segments = data.get("segments") or []
         segments = [
             Segment(
-                start=float(s.get("start", 0.0)),
-                duration=float(s.get("duration", 0.0)),
-                text=str(s.get("text", "")),
+                start=_float(s.get("start"), 0.0),
+                duration=_float(s.get("duration"), 0.0),
+                text=_str(s.get("text")),
             )
             for s in raw_segments
         ]
         return cls(
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            author_url=str(data.get("author_url", "")),
-            language=str(data.get("language", "")),
-            language_name=str(data.get("language_name", "")),
-            source_language=str(data.get("source_language", "")),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            author_url=_str(data.get("author_url")),
+            language=_str(data.get("language")),
+            language_name=_str(data.get("language_name")),
+            source_language=_str(data.get("source_language")),
             translated=bool(data.get("translated", False)),
             auto_generated=bool(data.get("auto_generated", False)),
-            duration=float(data.get("duration", 0.0)),
+            duration=_float(data.get("duration"), 0.0),
             segments=segments,
             truncated=bool(data.get("truncated", False)),
         )
@@ -94,8 +106,8 @@ class Track:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Track:
         return cls(
-            code=str(data.get("code", "")),
-            name=str(data.get("name", "")),
+            code=_str(data.get("code")),
+            name=_str(data.get("name")),
             auto_generated=bool(data.get("auto_generated", False)),
             translatable=bool(data.get("translatable", False)),
         )
@@ -121,15 +133,15 @@ class Languages:
     def from_dict(cls, data: dict[str, Any]) -> Languages:
         tracks = [Track.from_dict(t) for t in (data.get("languages") or [])]
         tl_langs = [
-            TranslationLanguage(code=str(t.get("code", "")), name=str(t.get("name", "")))
+            TranslationLanguage(code=_str(t.get("code")), name=_str(t.get("name")))
             for t in (data.get("translation_languages") or [])
         ]
         return cls(
-            video_id=str(data.get("video_id", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            author_url=str(data.get("author_url", "")),
-            default_language=str(data.get("default_language", "")),
+            video_id=_str(data.get("video_id")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            author_url=_str(data.get("author_url")),
+            default_language=_str(data.get("default_language")),
             languages=tracks,
             translation_languages=tl_langs,
         )
@@ -158,23 +170,23 @@ class CommentItem:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CommentItem:
         return cls(
-            comment_id=str(data.get("comment_id", "")),
-            parent_id=data.get("parent_id"),
+            comment_id=_str(data.get("comment_id")),
+            parent_id=_opt_str(data.get("parent_id")),
             is_reply=bool(data.get("is_reply", False)),
-            author=str(data.get("author", "")),
-            author_id=str(data.get("author_id", "")),
-            author_url=str(data.get("author_url", "")),
+            author=_str(data.get("author")),
+            author_id=_str(data.get("author_id")),
+            author_url=_str(data.get("author_url")),
             author_is_creator=bool(data.get("author_is_creator", False)),
             author_is_verified=bool(data.get("author_is_verified", False)),
             author_is_member=bool(data.get("author_is_member", False)),
-            text=str(data.get("text", "")),
-            published_time=str(data.get("published_time", "")),
-            like_count=int(data.get("like_count", 0)),
-            like_count_text=str(data.get("like_count_text", "")),
-            reply_count=int(data.get("reply_count", 0)),
+            text=_str(data.get("text")),
+            published_time=_str(data.get("published_time")),
+            like_count=_int(data.get("like_count"), 0),
+            like_count_text=_str(data.get("like_count_text")),
+            reply_count=_int(data.get("reply_count"), 0),
             is_pinned=bool(data.get("is_pinned", False)),
             is_hearted=bool(data.get("is_hearted", False)),
-            url=str(data.get("url", "")),
+            url=_str(data.get("url")),
         )
 
 
@@ -208,7 +220,7 @@ class CommentThread(CommentItem):
             url=base.url,
             replies=replies,
             has_more_replies=bool(data.get("has_more_replies", False)),
-            replies_cursor=data.get("replies_cursor"),
+            replies_cursor=_opt_str(data.get("replies_cursor")),
         )
 
 
@@ -234,18 +246,18 @@ class CommentsPage:
     def from_dict(cls, data: dict[str, Any]) -> CommentsPage:
         threads = [CommentThread.from_dict(t) for t in (data.get("threads") or [])]
         return cls(
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            author_url=str(data.get("author_url", "")),
-            sort=str(data.get("sort", "top")),
-            parent_id=data.get("parent_id"),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            author_url=_str(data.get("author_url")),
+            sort=_str(data.get("sort"), "top"),
+            parent_id=_opt_str(data.get("parent_id")),
             total_count_approx=_opt_int(data.get("total_count_approx")),
-            thread_count=int(data.get("thread_count", len(threads))),
-            comment_count=int(data.get("comment_count", len(threads))),
+            thread_count=_int(data.get("thread_count"), len(threads)),
+            comment_count=_int(data.get("comment_count"), len(threads)),
             has_more=bool(data.get("has_more", False)),
-            next_cursor=data.get("next_cursor"),
+            next_cursor=_opt_str(data.get("next_cursor")),
             threads=threads,
             truncated=bool(data.get("truncated", False)),
             partial=bool(data.get("partial", False)),
@@ -263,9 +275,9 @@ class Account:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Account:
         return cls(
-            credits_remaining=int(data.get("credits_remaining", 0)),
-            plan=str(data.get("plan", "")),
-            rate_limit_per_minute=int(data.get("rate_limit_per_minute", 0)),
+            credits_remaining=_int(data.get("credits_remaining"), 0),
+            plan=_str(data.get("plan")),
+            rate_limit_per_minute=_int(data.get("rate_limit_per_minute"), 0),
             key_credit_limit=_opt_int(data.get("key_credit_limit")),
             key_credits_spent=_opt_int(data.get("key_credits_spent")),
         )
@@ -283,9 +295,9 @@ class Chapter:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Chapter:
         return cls(
-            title=str(data.get("title", "")),
-            start=int(data.get("start", 0)),
-            time_text=str(data.get("time_text", "")),
+            title=_str(data.get("title")),
+            start=_int(data.get("start"), 0),
+            time_text=_str(data.get("time_text")),
         )
 
 
@@ -313,22 +325,22 @@ class VideoMetadata:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> VideoMetadata:
         return cls(
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            title=str(data.get("title", "")),
-            description=str(data.get("description", "")),
-            author=str(data.get("author", "")),
-            author_id=str(data.get("author_id", "")),
-            author_url=str(data.get("author_url", "")),
-            duration=int(data.get("duration", 0)),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            title=_str(data.get("title")),
+            description=_str(data.get("description")),
+            author=_str(data.get("author")),
+            author_id=_str(data.get("author_id")),
+            author_url=_str(data.get("author_url")),
+            duration=_int(data.get("duration"), 0),
             views=_opt_int(data.get("views")),
             likes=_opt_int(data.get("likes")),
-            published_at=str(data.get("published_at", "")),
-            tags=[str(t) for t in (data.get("tags") or [])],
+            published_at=_str(data.get("published_at")),
+            tags=[_str(t) for t in (data.get("tags") or []) if t is not None],
             chapters=[Chapter.from_dict(c) for c in (data.get("chapters") or [])],
-            thumbnail_url=str(data.get("thumbnail_url", "")),
+            thumbnail_url=_str(data.get("thumbnail_url")),
             is_live=bool(data.get("is_live", False)),
-            default_language=str(data.get("default_language", "")),
+            default_language=_str(data.get("default_language")),
             available_languages=[
                 Track.from_dict(t) for t in (data.get("available_languages") or [])
             ],
@@ -351,15 +363,15 @@ class PlaylistItem:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PlaylistItem:
         return cls(
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            author_url=str(data.get("author_url", "")),
-            duration=int(data.get("duration", 0)),
-            duration_text=str(data.get("duration_text", "")),
-            thumbnail_url=str(data.get("thumbnail_url", "")),
-            index=int(data.get("index", 0)),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            author_url=_str(data.get("author_url")),
+            duration=_int(data.get("duration"), 0),
+            duration_text=_str(data.get("duration_text")),
+            thumbnail_url=_str(data.get("thumbnail_url")),
+            index=_int(data.get("index"), 0),
         )
 
 
@@ -378,10 +390,10 @@ class PlaylistPage:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PlaylistPage:
         return cls(
-            playlist_id=str(data.get("playlist_id", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            author_url=str(data.get("author_url", "")),
+            playlist_id=_str(data.get("playlist_id")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            author_url=_str(data.get("author_url")),
             video_count=_opt_int(data.get("video_count")),
             items=[PlaylistItem.from_dict(i) for i in (data.get("items") or [])],
             has_more=bool(data.get("has_more", False)),
@@ -405,15 +417,15 @@ class ChannelVideoItem:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ChannelVideoItem:
         return cls(
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            duration=int(data.get("duration", 0)),
-            duration_text=str(data.get("duration_text", "")),
-            published_text=str(data.get("published_text", "")),
-            view_count_text=str(data.get("view_count_text", "")),
-            thumbnail_url=str(data.get("thumbnail_url", "")),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            duration=_int(data.get("duration"), 0),
+            duration_text=_str(data.get("duration_text")),
+            published_text=_str(data.get("published_text")),
+            view_count_text=_str(data.get("view_count_text")),
+            thumbnail_url=_str(data.get("thumbnail_url")),
         )
 
 
@@ -432,11 +444,11 @@ class ChannelVideosPage:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ChannelVideosPage:
         return cls(
-            channel_id=str(data.get("channel_id", "")),
-            channel_title=str(data.get("channel_title", "")),
-            handle=str(data.get("handle", "")),
-            channel_url=str(data.get("channel_url", "")),
-            tab=str(data.get("tab", "videos")),
+            channel_id=_str(data.get("channel_id")),
+            channel_title=_str(data.get("channel_title")),
+            handle=_str(data.get("handle")),
+            channel_url=_str(data.get("channel_url")),
+            tab=_str(data.get("tab"), "videos"),
             items=[ChannelVideoItem.from_dict(i) for i in (data.get("items") or [])],
             has_more=bool(data.get("has_more", False)),
             next_cursor=_opt_str(data.get("next_cursor")),
@@ -456,12 +468,12 @@ class ChannelResolution:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ChannelResolution:
         return cls(
-            channel_id=str(data.get("channel_id", "")),
-            handle=str(data.get("handle", "")),
-            title=str(data.get("title", "")),
-            channel_url=str(data.get("channel_url", "")),
-            rss_url=str(data.get("rss_url", "")),
-            resolved_from=str(data.get("resolved_from", "")),
+            channel_id=_str(data.get("channel_id")),
+            handle=_str(data.get("handle")),
+            title=_str(data.get("title")),
+            channel_url=_str(data.get("channel_url")),
+            rss_url=_str(data.get("rss_url")),
+            resolved_from=_str(data.get("resolved_from")),
         )
 
 
@@ -480,15 +492,15 @@ class RssVideoItem:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RssVideoItem:
         return cls(
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            published_at=str(data.get("published_at", "")),
-            updated_at=str(data.get("updated_at", "")),
-            description=str(data.get("description", "")),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            published_at=_str(data.get("published_at")),
+            updated_at=_str(data.get("updated_at")),
+            description=_str(data.get("description")),
             views=_opt_int(data.get("views")),
-            thumbnail_url=str(data.get("thumbnail_url", "")),
+            thumbnail_url=_str(data.get("thumbnail_url")),
         )
 
 
@@ -504,11 +516,11 @@ class ChannelLatest:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ChannelLatest:
         return cls(
-            channel_id=str(data.get("channel_id", "")),
-            channel_title=str(data.get("channel_title", "")),
-            channel_url=str(data.get("channel_url", "")),
-            rss_url=str(data.get("rss_url", "")),
-            source=str(data.get("source", "rss")),
+            channel_id=_str(data.get("channel_id")),
+            channel_title=_str(data.get("channel_title")),
+            channel_url=_str(data.get("channel_url")),
+            rss_url=_str(data.get("rss_url")),
+            source=_str(data.get("source"), "rss"),
             items=[RssVideoItem.from_dict(i) for i in (data.get("items") or [])],
         )
 
@@ -530,16 +542,16 @@ class SearchVideoItem:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SearchVideoItem:
         return cls(
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            author_url=str(data.get("author_url", "")),
-            duration=int(data.get("duration", 0)),
-            duration_text=str(data.get("duration_text", "")),
-            published_text=str(data.get("published_text", "")),
-            view_count_text=str(data.get("view_count_text", "")),
-            thumbnail_url=str(data.get("thumbnail_url", "")),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            author_url=_str(data.get("author_url")),
+            duration=_int(data.get("duration"), 0),
+            duration_text=_str(data.get("duration_text")),
+            published_text=_str(data.get("published_text")),
+            view_count_text=_str(data.get("view_count_text")),
+            thumbnail_url=_str(data.get("thumbnail_url")),
         )
 
 
@@ -557,13 +569,13 @@ class SearchChannelItem:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SearchChannelItem:
         return cls(
-            channel_id=str(data.get("channel_id", "")),
-            channel_url=str(data.get("channel_url", "")),
-            title=str(data.get("title", "")),
-            handle=str(data.get("handle", "")),
-            subscriber_text=str(data.get("subscriber_text", "")),
-            description=str(data.get("description", "")),
-            thumbnail_url=str(data.get("thumbnail_url", "")),
+            channel_id=_str(data.get("channel_id")),
+            channel_url=_str(data.get("channel_url")),
+            title=_str(data.get("title")),
+            handle=_str(data.get("handle")),
+            subscriber_text=_str(data.get("subscriber_text")),
+            description=_str(data.get("description")),
+            thumbnail_url=_str(data.get("thumbnail_url")),
         )
 
 
@@ -580,12 +592,12 @@ class SearchPlaylistItem:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SearchPlaylistItem:
         return cls(
-            playlist_id=str(data.get("playlist_id", "")),
-            playlist_url=str(data.get("playlist_url", "")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
+            playlist_id=_str(data.get("playlist_id")),
+            playlist_url=_str(data.get("playlist_url")),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
             video_count=_opt_int(data.get("video_count")),
-            thumbnail_url=str(data.get("thumbnail_url", "")),
+            thumbnail_url=_str(data.get("thumbnail_url")),
         )
 
 
@@ -593,7 +605,7 @@ SearchItem = SearchVideoItem | SearchChannelItem | SearchPlaylistItem
 
 
 def _parse_search_item(data: dict[str, Any], default_kind: str) -> SearchItem:
-    kind = str(data.get("kind") or default_kind)
+    kind = _str(data.get("kind"), default_kind)
     if kind == "channel":
         return SearchChannelItem.from_dict(data)
     if kind == "playlist":
@@ -612,10 +624,10 @@ class SearchPage:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SearchPage:
-        search_type = str(data.get("type", "video"))
+        search_type = _str(data.get("type"), "video")
         items = [_parse_search_item(i, search_type) for i in (data.get("items") or [])]
         return cls(
-            query=str(data.get("query", "")),
+            query=_str(data.get("query")),
             type=search_type,
             items=items,
             has_more=bool(data.get("has_more", False)),
@@ -640,13 +652,13 @@ class BatchJobCreated:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BatchJobCreated:
         return cls(
-            job_id=str(data.get("job_id", "")),
-            status=str(data.get("status", "queued")),
-            kind=str(data.get("kind", "videos")),
-            total_items=int(data.get("total_items", 0)),
-            poll_url=str(data.get("poll_url", "")),
-            created_at=int(data.get("created_at", 0)),
-            expires_at=int(data.get("expires_at", 0)),
+            job_id=_str(data.get("job_id")),
+            status=_str(data.get("status"), "queued"),
+            kind=_str(data.get("kind"), "videos"),
+            total_items=_int(data.get("total_items"), 0),
+            poll_url=_str(data.get("poll_url")),
+            created_at=_int(data.get("created_at"), 0),
+            expires_at=_int(data.get("expires_at"), 0),
         )
 
 
@@ -672,15 +684,15 @@ class BatchItem:
             raw_tx if isinstance(raw_tx, (dict, str)) else None
         )
         return cls(
-            index=int(data.get("index", 0)),
-            video_id=str(data.get("video_id", "")),
-            url=str(data.get("url", "")),
-            status=str(data.get("status", "pending")),
-            title=str(data.get("title", "")),
-            author=str(data.get("author", "")),
-            language=str(data.get("language", "")),
-            duration=float(data.get("duration", 0.0)),
-            charged=int(data.get("charged", 0)),
+            index=_int(data.get("index"), 0),
+            video_id=_str(data.get("video_id")),
+            url=_str(data.get("url")),
+            status=_str(data.get("status"), "pending"),
+            title=_str(data.get("title")),
+            author=_str(data.get("author")),
+            language=_str(data.get("language")),
+            duration=_float(data.get("duration"), 0.0),
+            charged=_int(data.get("charged"), 0),
             transcript=tx,
             error_code=_opt_str(data.get("error_code")),
             error=_opt_str(data.get("error")),
@@ -712,18 +724,18 @@ class BatchJob:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BatchJob:
         return cls(
-            job_id=str(data.get("job_id", "")),
-            kind=str(data.get("kind", "videos")),
-            status=str(data.get("status", "queued")),
-            total_items=int(data.get("total_items", 0)),
-            completed_items=int(data.get("completed_items", 0)),
-            failed_items=int(data.get("failed_items", 0)),
-            credits_charged=int(data.get("credits_charged", 0)),
+            job_id=_str(data.get("job_id")),
+            kind=_str(data.get("kind"), "videos"),
+            status=_str(data.get("status"), "queued"),
+            total_items=_int(data.get("total_items"), 0),
+            completed_items=_int(data.get("completed_items"), 0),
+            failed_items=_int(data.get("failed_items"), 0),
+            credits_charged=_int(data.get("credits_charged"), 0),
             has_webhook=bool(data.get("has_webhook", False)),
-            created_at=int(data.get("created_at", 0)),
+            created_at=_int(data.get("created_at"), 0),
             started_at=_opt_int(data.get("started_at")),
             finished_at=_opt_int(data.get("finished_at")),
-            expires_at=int(data.get("expires_at", 0)),
+            expires_at=_int(data.get("expires_at"), 0),
             error=_opt_str(data.get("error")),
             results=[BatchItem.from_dict(r) for r in (data.get("results") or [])],
         )
