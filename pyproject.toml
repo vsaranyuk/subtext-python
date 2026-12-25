@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "subtextapi"
-version = "1.0.0"
-description = "Zero-dependency Python SDK (sync + async) for the Subtext YouTube Transcript and Comments API"
+version = "1.1.0"
+description = "Zero-dependency Python SDK (sync + async) for the Subtext YouTube Transcript, Comments, Discovery, and Batch API"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -21,6 +21,10 @@ keywords = [
   "captions",
   "subtitles",
   "youtube-comments",
+  "youtube-search",
+  "youtube-playlist",
+  "youtube-channel",
+  "batch",
   "sdk"
 ]
 classifiers = [
