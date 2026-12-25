@@ -1,6 +1,6 @@
 # subtextapi (Python SDK)
 
-Zero-dependency Python SDK (sync and async) for the [Subtext](https://subtextapi.com) YouTube Transcript, Comments, Discovery, and Async Batch API. Uses Python's standard library (`urllib.request`), requires Python 3.10+, and ships PEP 561 type annotations (`py.typed`).
+Zero-dependency Python SDK (sync and async) for the [Subtext](https://subtextapi.com) YouTube Transcript, Comments, Discovery, and Async Batch API. Uses Python's standard library (`http.client` with persistent HTTP/1.1 Keep-Alive connection pooling and transparent `gzip`/`deflate` compression, falling back to `urllib.request` when system or environment proxies are configured), requires Python 3.10+, and ships PEP 561 type annotations (`py.typed`). Reuse a `Subtext` / `AsyncSubtext` instance (or use `with Subtext() as client:` / `client.close()` / `await client.aclose()`) to pool TLS connections across calls.
 
 ## Install
 

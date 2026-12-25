@@ -14,11 +14,10 @@ import re
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
-from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
+from ._transport import HttpResponse, KeepAliveTransport, _urllib_request
 from .errors import SubtextError
 from .models import (
     Account,
@@ -67,13 +66,6 @@ CommentsTextFormat = Literal["md", "text", "csv"]
 CommentSort = Literal["top", "newest"]
 
 
-@dataclass(frozen=True)
-class HttpResponse:
-    status: int
-    headers: dict[str, str]
-    body: bytes
-
-
 LegacyTransport = Callable[[str, dict[str, str], float], HttpResponse]
 
 
@@ -100,18 +92,7 @@ def _default_transport(
     method: str = "GET",
     body: bytes | None = None,
 ) -> HttpResponse:
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-            return HttpResponse(status=resp.status, headers=resp_headers, body=resp.read())
-    except urllib.error.HTTPError as exc:
-        try:
-            resp_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
-            resp_body = exc.read() if hasattr(exc, "read") else b""
-            return HttpResponse(status=exc.code, headers=resp_headers, body=resp_body)
-        finally:
-            exc.close()
+    return _urllib_request(url, headers, timeout, method=method, body=body)
 
 
 def _transport_accepts_method_body(fn: Transport) -> bool:
@@ -809,18 +790,28 @@ class Subtext:
                 "max_retries must be an integer >= 0", code="invalid_parameter", status=422
             )
         self._max_retries = max_retries
-        self._transport: Transport = transport or _default_transport
-        self._transport_supports_post = (
-            True if transport is None else _transport_accepts_method_body(transport)
-        )
+        if transport is None:
+            owned = KeepAliveTransport()
+            self._owned_transport: KeepAliveTransport | None = owned
+            self._transport: Transport = owned
+            self._transport_supports_post = True
+        else:
+            self._owned_transport = None
+            self._transport = transport
+            self._transport_supports_post = _transport_accepts_method_body(transport)
         self._sleep = sleep_fn
         self._clock = clock_fn
+
+    def close(self) -> None:
+        """Close any pooled HTTP keep-alive connections."""
+        if self._owned_transport is not None:
+            self._owned_transport.close()
 
     def __enter__(self) -> Subtext:
         return self
 
     def __exit__(self, *_exc: object) -> None:
-        return None
+        self.close()
 
     def transcript(
         self,
@@ -1383,11 +1374,19 @@ class AsyncSubtext:
         self._asleep = sleep_fn
         self._clock = clock_fn
 
+    def close(self) -> None:
+        """Close any pooled HTTP keep-alive connections."""
+        self._sync.close()
+
+    async def aclose(self) -> None:
+        """Close any pooled HTTP keep-alive connections."""
+        self._sync.close()
+
     async def __aenter__(self) -> AsyncSubtext:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
-        return None
+        await self.aclose()
 
     async def transcript(
         self,
